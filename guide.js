@@ -16,10 +16,10 @@
   'use strict';
   if (window.TEGuide) return;
 
-  const VERSION = '0.1.0';
+  const VERSION = '0.2.0';
   const HOST_ID = 'te-guide-host';
   const RUN_ATTR = 'data-te-guide';
-  const KEYS = { tour: 'teGuide.tour', cid: 'teGuide.cid', defs: 'teGuide.defs' };
+  const KEYS = { tour: 'teGuide.tour', cid: 'teGuide.cid', defs: 'teGuide.defs', fields: 'teGuide.fields', pv: 'teGuide.pv' };
   const DEFAULTS = {
     source: '', // ガイド定義のURL（GASウェブアプリ、またはJSONファイル）
     logUrl: '', // ログの送り先。空なら source と同じ（JSONファイルなら送らない）
@@ -43,6 +43,8 @@
   let tourToken = 0;
   let picker = null;
   const tips = new Map(); // id -> { item, el, mk }
+  const badges = new Map(); // id -> { item, el, mk, n }（設定項目の番号札）
+  let pv = null; // お客様画面の小窓 { url, title, pad }
   const missing = new Set();
   const timers = [];
   let observer = null;
@@ -145,7 +147,7 @@
     }
   }
 
-  const TYPE = { help: 'help', 'ヘルプ': 'help', tip: 'tip', 'ヒント': 'tip', tour: 'tour', 'ツアー': 'tour' };
+  const TYPE = { help: 'help', 'ヘルプ': 'help', tip: 'tip', 'ヒント': 'tip', tour: 'tour', 'ツアー': 'tour', field: 'field', '項目': 'field', preview: 'preview', 'プレビュー': 'preview' };
   function normalize(raw) {
     const live = (s) => /^(公開|true|on|live)$/i.test(s);
     const test = (s) => /^(テスト|test)$/i.test(s);
@@ -158,6 +160,8 @@
         target: String(x.target || ''),
         title: String(x.title || '').trim(),
         body: String(x.body || '').trim(),
+        shows: String(x.shows || '').trim(), // 項目：お客様の画面ではどう見えるか
+        url: String(x.url || '').trim(), // プレビュー：お客様画面のパス（{1} は page の * に当たった部分）
         link: safeUrl(x.link),
         tour: norm(x.tour),
         step: Number(x.step) || 0,
@@ -172,7 +176,8 @@
         if (!x.stores || cfg.mode === 'extension') return true;
         return x.stores.split(/[,、\s]+/).includes(String(cfg.storeId));
       });
-    return { enabled: !(raw && raw.enabled === false), items };
+    // exclude … ガイドを一切出さない画面（ログイン画面など）
+    return { enabled: !(raw && raw.enabled === false), exclude: String((raw && raw.exclude) || ''), items };
   }
 
   // ---------------------------------------------------------------- ログ
@@ -201,21 +206,26 @@
 
   // ---------------------------------------------------------------- 画面と対象の判定
   function escapeRe(s) { return s.replace(/[.+?^${}()|[\]\\]/g, '\\$&'); }
-  function pageMatches(spec) {
-    return String(spec || '').split(/\n|\|\|/).some((p) => {
+  // 一致すれば * ・ ** に当たった部分の配列、しなければ null
+  function pageMatch(spec) {
+    for (let p of String(spec || '').split(/\n|\|\|/)) {
       p = p.trim();
-      if (!p) return false;
-      if (p === '*') return true;
+      if (!p) continue;
+      if (p === '*') return [];
       if (/^re:/i.test(p)) {
-        try { return new RegExp(p.slice(3)).test(location.href); } catch (e) { return false; }
+        try { const m = new RegExp(p.slice(3)).exec(location.href); if (m) return m.slice(1); } catch (e) { /* 次へ */ }
+        continue;
       }
       let subject = p.startsWith('/') ? location.pathname : location.host + location.pathname;
       if (p.includes('?')) subject += location.search;
       // * は「/ を含まない1区切り」、** は「何でも」
-      const body = p.split('**').map((part) => part.split('*').map(escapeRe).join('[^/]*')).join('.*');
-      return new RegExp('^' + body + '/?$').test(subject);
-    });
+      const body = p.split('**').map((part) => part.split('*').map(escapeRe).join('([^/]*)')).join('(.*)');
+      const m = new RegExp('^' + body + '/?$').exec(subject);
+      if (m) return m.slice(1);
+    }
+    return null;
   }
+  const pageMatches = (spec) => !!pageMatch(spec);
 
   function isOursEl(el) { return !!(host && el && (el === host || host.contains(el))); }
   function isVisible(el) {
@@ -385,6 +395,35 @@
 .msg{font-size:12px;color:#1f8a5b;min-height:1em}
 .note{font-size:12px;color:var(--muted)}
 .btns{display:flex;flex-wrap:wrap;gap:8px}
+.num{position:fixed;z-index:2;min-width:24px;height:24px;margin:-12px 0 0 -12px;padding:0 6px;border-radius:12px;background:#2f6fd0;color:#fff;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25);font-size:12px;font-weight:700;line-height:20px;text-align:center;cursor:pointer}
+.num::before{content:"";position:absolute;inset:-8px}
+.fhead{display:flex;align-items:center;gap:8px}
+.fhead h3{margin-right:auto}
+.tg{border:1px solid #bcd0f0;background:#eef4fd;color:#1f56a8;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer;min-height:30px}
+.tg[aria-pressed=true]{background:#2f6fd0;border-color:#2f6fd0;color:#fff}
+.fl{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+.fl button{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:0;background:transparent;border-radius:8px;padding:7px 6px;cursor:pointer;line-height:1.45}
+.fl button:hover{background:#f4f1ed}
+.fl i{flex:none;min-width:22px;height:22px;border-radius:11px;background:#2f6fd0;color:#fff;font-size:12px;font-style:normal;font-weight:700;line-height:22px;text-align:center}
+.fl b{display:block;font-size:13.5px}
+.fl small{display:block;color:#5d564f;font-size:12.5px}
+.fl .miss i{background:#b9b2aa}
+.fl .miss b::after{content:"（今は画面に出ていません）";color:var(--muted);font-weight:400;font-size:11px}
+.bub p.shows{margin-top:10px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.1);color:#dfe9ff}
+.pvbtn{text-align:left;border:1px solid #bcd0f0;background:#eef4fd;color:#1f56a8;border-radius:10px;padding:10px 12px;font-weight:600;cursor:pointer;min-height:44px;line-height:1.4}
+.pv{position:fixed;z-index:5;top:0;right:0;bottom:0;width:420px;background:#f4f1ed;border-left:1px solid var(--line);box-shadow:-8px 0 30px rgba(0,0,0,.15);display:flex;flex-direction:column}
+.pv.sheet{top:auto;left:0;width:auto;height:min(72vh,760px);border-left:0;border-radius:16px 16px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.25);overflow:hidden}
+.pvh{display:flex;align-items:center;gap:6px;padding:10px 8px 8px 14px;background:#fff;border-bottom:1px solid var(--line)}
+.pvh b{font-size:14px;margin-right:auto;line-height:1.3}
+.pvh b small{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
+.pvh .btn{padding:6px 10px;min-height:32px;font-size:12px}
+.pvh .x{position:static;flex:none}
+.pvn{padding:6px 14px;font-size:11.5px;line-height:1.5;color:#5d564f;background:#fff8ef;border-bottom:1px solid var(--line)}
+.pvb{flex:1;min-height:0;display:flex;justify-content:center;padding:10px}
+.pvb iframe{width:390px;max-width:100%;height:100%;border:1px solid #d6cfc6;border-radius:18px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.12)}
+.r.pvwide .fab{right:436px}
+.r.pvwide .panel{right:432px}
+.r.pvsheet .fab{display:none}
 `;
 
   function ensureUI() {
@@ -407,12 +446,14 @@
       bub: h('div', { class: 'bub', role: 'dialog', hidden: true }),
       fab: h('button', { class: 'fab', type: 'button', 'aria-label': 'この画面のヘルプ', title: 'この画面のヘルプ', hidden: true, onclick: togglePanel }, '?'),
       panel: h('div', { class: 'panel', role: 'dialog', 'aria-label': 'この画面のヘルプ', hidden: true }),
+      pv: h('div', { class: 'pv', role: 'dialog', 'aria-label': 'お客様の画面', hidden: true }),
       toast: h('div', { class: 'toast', hidden: true }),
       hl: h('div', { class: 'hl', hidden: true }),
       pickbar: h('div', { class: 'pickbar', hidden: true }, 'ガイドを付けたい場所をクリック（Escで終了）'),
       pick: h('div', { class: 'pick', hidden: true }),
     };
-    r.append(ui.layer, ui.spot, ui.bub, ui.fab, ui.panel, ui.toast, ui.hl, ui.pickbar, ui.pick);
+    ui.r = r;
+    r.append(ui.layer, ui.pv, ui.spot, ui.bub, ui.fab, ui.panel, ui.toast, ui.hl, ui.pickbar, ui.pick);
     root.append(r);
     // 入力中のキー操作を管理画面のショートカットに渡さない
     root.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
@@ -439,9 +480,10 @@
     ensureUI();
     const b = ui.bub;
     b.textContent = '';
-    b.append(closeBtn(() => (o.onClose ? o.onClose() : closeBubble())));
+    b.append(closeBtn(() => (o.onClose ? o.onClose() : closeField())));
     if (o.title) b.append(h('b', {}, o.title));
     if (o.body) b.append(h('p', {}, o.body));
+    if (o.shows) b.append(h('p', { class: 'shows' }, 'お客様の画面では：' + o.shows));
     if (o.link) b.append(h('p', {}, linkEl(o.link, { external: 'くわしい説明を開く ↗' }, '', o.onLink)));
     if (o.hint) b.append(h('div', { class: 'hint' }, o.hint));
     if (o.nav) b.append(o.nav);
@@ -494,6 +536,22 @@
     const p = ui.panel;
     p.textContent = '';
     p.append(closeBtn(closePanel), h('h2', {}, 'この画面のヘルプ'));
+    if (page.fields.length) {
+      const on = fieldsOn();
+      p.append(h('div', { class: 'sec' },
+        h('div', { class: 'fhead' }, h('h3', {}, 'この画面の設定項目'),
+          h('button', { class: 'tg', type: 'button', 'aria-pressed': String(on), onclick: () => { setFieldsOn(!on); renderPanel(); } }, on ? '番号を消す' : '画面に番号を出す')),
+        h('ol', { class: 'fl' }, page.fields.map((it, i) => {
+          const el = findTarget(it.target);
+          return h('li', {}, h('button', { type: 'button', class: el ? '' : 'miss', onclick: () => showField(it, i + 1) },
+            h('i', {}, String(i + 1)),
+            h('span', {}, h('b', {}, it.title), it.body ? h('small', {}, it.body) : null)));
+        }))));
+    }
+    if (page.preview) {
+      p.append(h('div', { class: 'sec' }, h('h3', {}, 'お客様からの見え方'),
+        h('button', { class: 'pvbtn', type: 'button', onclick: () => { closePanel(); openPreview(true); } }, '▶ お客様の画面を横に開く' + (page.preview.title ? '（' + page.preview.title + '）' : ''))));
+    }
     if (page.tours.length) {
       p.append(h('div', { class: 'sec' }, h('h3', {}, '画面で操作を案内'),
         page.tours.map((name) => h('button', { class: 'tourbtn', type: 'button', onclick: () => startTour(name) }, '▶ ' + name))));
@@ -505,7 +563,7 @@
           it.body ? h('p', {}, it.body) : null,
           it.link ? linkEl(it.link, {}, 'more', () => log('article_click', it.id)) : null))));
     }
-    if (!page.tours.length && !page.helps.length) p.append(h('p', { class: 'empty' }, 'この画面のヘルプはまだありません。'));
+    if (!page.tours.length && !page.helps.length && !page.fields.length && !page.preview) p.append(h('p', { class: 'empty' }, 'この画面のヘルプはまだありません。'));
     p.append(h('div', { class: 'foot' },
       h('a', { class: 'more', href: cfg.helpCenterUrl, target: '_blank', rel: 'noopener', onclick: () => log('helpcenter_click') }, 'ヘルプセンターで探す ↗')));
   }
@@ -519,8 +577,127 @@
     return {
       helps: on.filter((x) => x.type === 'help'),
       tips: on.filter((x) => x.type === 'tip'),
+      fields: on.filter((x) => x.type === 'field'),
+      preview: on.find((x) => x.type === 'preview') || null,
       tours: names.filter((n) => { const s = tourSteps(n); return s.length && pageMatches(s[0].page); }),
     };
+  }
+
+  // ---------------------------------------------------------------- 設定項目（番号札と一覧）
+  const fieldsOn = () => !!store.get(KEYS.fields, ss);
+  function setFieldsOn(v) {
+    if (v) store.set(KEYS.fields, 1, ss); else store.del(KEYS.fields, ss);
+    log('field_mode', '', v ? 'on' : 'off');
+    refresh();
+  }
+  function showField(it, n) {
+    const el = findTarget(it.target);
+    if (!el) { toast('この項目は今の画面に出ていません（別のタブや「詳細設定」の中かもしれません）'); return; }
+    closePanel();
+    const r = el.getBoundingClientRect();
+    if (r.top < 60 || r.bottom > innerHeight - 40) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    openBubble(el, { mode: 'field', tipId: 'f:' + it.id, title: n + '. ' + it.title, body: it.body, shows: it.shows, link: it.link, placement: it.placement });
+    ui.spot.hidden = false;
+    bubble.spot = el;
+    scheduleLayout();
+    log('field_open', it.id);
+  }
+  function makeBadge(it) {
+    const mk = h('button', { class: 'num', type: 'button', hidden: true });
+    mk.addEventListener('click', (e) => { e.stopPropagation(); const b = badges.get(it.id); if (b) showField(b.item, b.n); });
+    return mk;
+  }
+  function placeBadge(b) {
+    const r = b.el && b.el.isConnected ? b.el.getBoundingClientRect() : null;
+    if (!r || (r.width === 0 && r.height === 0) || r.bottom < 0 || r.top > innerHeight) { b.mk.hidden = true; return; }
+    b.mk.hidden = false;
+    // 項目の左の外側に置く（右側はヒントの ! が使う）
+    b.mk.style.left = clamp(r.left - 14, 14, innerWidth - 14) + 'px';
+    b.mk.style.top = clamp(r.top + Math.min(r.height, 36) / 2, 14, innerHeight - 14) + 'px';
+  }
+  function clearBadges() {
+    for (const b of badges.values()) b.mk.remove();
+    badges.clear();
+  }
+
+  // ---------------------------------------------------------------- お客様画面の小窓
+  // 同じドメインにあるお客様画面をスマホ幅で横に出す。保存済みの内容が見える。注文はできないようにする
+  function previewUrl(it) {
+    const caps = pageMatch(it.page) || [];
+    let u = (it.url || '/').replace(/\{(\d+)\}/g, (m, i) => caps[Number(i) - 1] || '\u0000').replace(/\{brand\}/g, cfg.storeId || '');
+    if (u.includes('\u0000') || !/^\/(?!\/)/.test(u) || /^\/manage(\/|$)/.test(u)) u = '/';
+    return u;
+  }
+  const PV_BLOCK = /注文する|注文を確定|注文手続|購入|支払|決済|確定|送信|ログイン|会員登録|新規登録|退会/;
+  function guardFrame(ifr) {
+    let w;
+    let d;
+    try { w = ifr.contentWindow; d = ifr.contentDocument; } catch (e) { return; }
+    if (!d || d.__teGuard) return;
+    // お客様画面の中から管理画面に入ってしまったら戻す
+    if (/^\/manage(\/|$)/.test(w.location.pathname)) { ifr.src = pv ? pv.url : '/'; return; }
+    d.__teGuard = true;
+    const stop = (e, msg) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); toast(msg || '小窓の中では注文や送信はできません（見え方の確認用です）'); };
+    d.addEventListener('submit', (e) => stop(e), true);
+    d.addEventListener('click', (e) => {
+      const el = e.target && e.target.closest && e.target.closest('button,a,[role="button"],input[type="submit"],input[type="button"]');
+      if (!el) return;
+      const tx = norm(el.value || el.textContent).replace(/\s/g, '');
+      if (PV_BLOCK.test(tx)) return stop(e);
+      const a = el.closest('a[href]');
+      if (!a) return;
+      let u;
+      try { u = new URL(a.getAttribute('href'), w.location.href); } catch (er) { return; }
+      if (u.origin !== location.origin) { stop(e, '外部のページは新しいタブで開きます'); window.open(u.href, '_blank', 'noopener'); return; }
+      if (/^\/manage(\/|$)/.test(u.pathname)) stop(e, '小窓の中では管理画面は開けません');
+    }, true);
+  }
+  function pvLayout() {
+    if (!ui) return;
+    const open = !ui.pv.hidden;
+    const wide = innerWidth >= 1000; // iPad の横向き（1024）までは横に並べる
+    ui.pv.classList.toggle('sheet', open && !wide);
+    ui.r.classList.toggle('pvwide', open && wide);
+    ui.r.classList.toggle('pvsheet', open && !wide);
+    // 横幅に余裕があるときは、管理画面を左に寄せて入力欄と並べて見られるようにする
+    const pad = open && wide;
+    if (pad !== !!(pv && pv.pad)) {
+      document.documentElement.style.marginRight = pad ? '420px' : '';
+      if (pv) pv.pad = pad;
+      scheduleLayout();
+    }
+  }
+  function openPreview(user) {
+    const it = pageItems().preview;
+    if (!it || !defs) return;
+    ensureUI();
+    const url = previewUrl(it);
+    if (pv && pv.url === url && !ui.pv.hidden) return;
+    pv = { ...(pv || {}), url, title: it.title };
+    store.set(KEYS.pv, 1, ss);
+    const ifr = h('iframe', { title: 'お客様の画面', src: url });
+    ifr.addEventListener('load', () => guardFrame(ifr));
+    const p = ui.pv;
+    p.textContent = '';
+    p.append(
+      h('div', { class: 'pvh' },
+        h('b', {}, 'お客様の画面', h('small', {}, it.title || 'スマホでの見え方')),
+        btn('再読み込み', 'lite', () => { try { ifr.contentWindow.location.reload(); } catch (e) { ifr.src = url; } }),
+        h('a', { class: 'btn lite', href: url, target: '_blank', rel: 'noopener', style: 'text-decoration:none', onclick: () => log('preview_tab', it.id) }, '別タブ ↗'),
+        closeBtn(closePreview, 'お客様の画面を閉じる')),
+      h('div', { class: 'pvn' }, it.body || '保存した内容が表示されます。入力中の内容は、保存してから「再読み込み」で反映されます。小窓の中では注文できません。'),
+      h('div', { class: 'pvb' }, ifr));
+    p.hidden = false;
+    pvLayout();
+    if (user) log('preview_open', it.id, url);
+  }
+  function closePreview() {
+    store.del(KEYS.pv, ss);
+    if (!ui) return;
+    ui.pv.hidden = true;
+    ui.pv.textContent = '';
+    pvLayout();
+    pv = null;
   }
 
   // ---------------------------------------------------------------- ヒント（項目の横の ! マーク）
@@ -562,8 +739,10 @@
     layoutPending = false;
     if (!ui) return;
     for (const t of tips.values()) placeMarker(t);
-    if (tour && tour.el && !ui.spot.hidden) {
-      const r = tour.el.getBoundingClientRect();
+    for (const b of badges.values()) placeBadge(b);
+    const spotEl = tour && tour.el ? tour.el : bubble && bubble.spot;
+    if (spotEl && !ui.spot.hidden) {
+      const r = spotEl.getBoundingClientRect();
       Object.assign(ui.spot.style, { left: r.left - 6 + 'px', top: r.top - 6 + 'px', width: r.width + 12 + 'px', height: r.height + 12 + 'px' });
     }
     placeBubble();
@@ -576,14 +755,16 @@
   }
   function refresh() {
     if (!ui) return;
-    if (!defs || !defs.enabled || cfg.hidden) {
+    if (!defs || !defs.enabled || cfg.hidden || (defs.exclude && pageMatches(defs.exclude))) {
       clearTips();
+      clearBadges();
       ui.fab.hidden = true;
       closePanel();
+      if (!ui.pv.hidden) { ui.pv.hidden = true; ui.pv.textContent = ''; pvLayout(); pv = null; }
       return;
     }
     const page = pageItems();
-    ui.fab.hidden = !(page.helps.length || page.tours.length);
+    ui.fab.hidden = !(page.helps.length || page.tours.length || page.fields.length || page.preview);
     if (ui.fab.hidden) closePanel();
     const seen = new Set();
     for (const it of page.tips) {
@@ -605,6 +786,24 @@
       tips.delete(id);
       if (bubble && bubble.tipId === id) closeBubble();
     }
+    // 設定項目の番号札（「画面に番号を出す」を押したときだけ）
+    const bseen = new Set();
+    if (fieldsOn()) {
+      page.fields.forEach((it, i) => {
+        const el = findTarget(it.target);
+        if (!el) return;
+        bseen.add(it.id);
+        let b = badges.get(it.id);
+        if (!b) { b = { item: it, el, mk: makeBadge(it) }; badges.set(it.id, b); ui.layer.append(b.mk); }
+        b.item = it;
+        b.el = el;
+        b.n = i + 1;
+        b.mk.textContent = String(i + 1);
+        b.mk.setAttribute('aria-label', (i + 1) + '. ' + it.title);
+      });
+    }
+    for (const [id, b] of badges) { if (!bseen.has(id)) { b.mk.remove(); badges.delete(id); } }
+    if (!page.preview && !ui.pv.hidden) closePreview();
     scheduleLayout();
   }
   function onRoute() {
@@ -614,29 +813,35 @@
     clearTimeout(missTimer);
     missTimer = setTimeout(checkMissing, 3500);
     resumeTour();
+    // 保存して画面が読み直されたら、小窓も開き直す（保存した内容が見える）
+    if (store.get(KEYS.pv, ss) && defs && defs.enabled && !cfg.hidden && !(defs.exclude && pageMatches(defs.exclude))) openPreview(false);
   }
   // 画面の変更でヒントの対象が見つからなくなったら記録する（仕様変更に気づくため）
   function checkMissing() {
     if (!defs || cfg.hidden) return;
     for (const it of defs.items) {
-      if (it.type !== 'tip' || !pageMatches(it.page) || findTarget(it.target)) continue;
+      if ((it.type !== 'tip' && it.type !== 'field') || !pageMatches(it.page) || findTarget(it.target)) continue;
       const key = it.id + '@' + location.pathname;
       if (missing.has(key)) continue;
       missing.add(key);
-      log('target_missing', it.id, 'tip');
+      log('target_missing', it.id, it.type);
     }
   }
 
   function onOutside(e) {
     if (!ui || e.composedPath().includes(host)) return;
     closePanel();
-    if (bubble && bubble.mode !== 'tour') closeBubble();
+    if (bubble && bubble.mode !== 'tour') closeField();
   }
   function onKey(e) {
     if (e.key !== 'Escape' || !ui) return;
     if (picker) return stopPick();
     if (tour) return endTour(false, 'esc');
     closePanel();
+    closeField();
+  }
+  function closeField() {
+    if (bubble && bubble.mode === 'field' && ui && !tour) ui.spot.hidden = true;
     closeBubble();
   }
 
@@ -648,7 +853,7 @@
     observer = new MutationObserver(scheduleRefresh);
     observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
     addEventListener('scroll', scheduleLayout, { capture: true, passive: true });
-    addEventListener('resize', scheduleLayout, { passive: true });
+    addEventListener('resize', () => { pvLayout(); scheduleLayout(); }, { passive: true });
     document.addEventListener('pointerdown', onOutside, true);
     document.addEventListener('keydown', onKey, true);
     addEventListener('pagehide', flush);
@@ -663,7 +868,7 @@
   }
   function startTour(name) {
     closePanel();
-    closeBubble();
+    closeField();
     tourState({ name, i: 0, at: Date.now() });
     log('tour_start', name);
     showStep();
@@ -904,11 +1109,13 @@
       if (c.ok && firstOk < 2) { cb.checked = true; firstOk++; }
       return { c, cb };
     });
-    const type = h('select', {}, h('option', { value: 'tip' }, 'ヒント（項目の横に ! を出す）'), h('option', { value: 'tour' }, 'ツアー（手順を順に案内）'), h('option', { value: 'help' }, 'ヘルプ（？ボタンの中のよくある質問）'));
+    const type = h('select', {}, h('option', { value: 'tip' }, 'ヒント（項目の横に ! を出す）'), h('option', { value: 'tour' }, 'ツアー（手順を順に案内）'), h('option', { value: 'help' }, 'ヘルプ（？ボタンの中のよくある質問）'), h('option', { value: 'field' }, '項目（この画面の設定項目の説明。番号が付く）'));
     const page = h('input', { type: 'text', value: suggestPage() });
     const title = h('input', { type: 'text', placeholder: '例：売り切れにしても注文画面に出るとき' });
     const body = h('textarea', { placeholder: '短く。2〜3行まで' });
     const link = h('input', { type: 'text', placeholder: 'https://help.take-eats.jp/…（任意）' });
+    const shows = h('input', { type: 'text', placeholder: '例：注文画面の商品名の下に表示される' });
+    const showsBox = h('label', { class: 'f' }, 'お客様の画面ではどう見えるか', shows);
     const tourName = h('input', { type: 'text', placeholder: '例：特別営業日を設定する' });
     const step = h('input', { type: 'number', min: '1', value: '1' });
     const action = h('select', {}, h('option', { value: '' }, '「次へ」で進む'), h('option', { value: 'クリック' }, 'その場所を押したら進む'));
@@ -921,24 +1128,26 @@
     const sync = () => {
       const t = type.value;
       tourBox.hidden = actBox.hidden = t !== 'tour';
+      showsBox.hidden = t !== 'field';
       candBox.hidden = t === 'help';
     };
     type.addEventListener('change', sync);
     sync();
     const targets = () => checks.filter((x) => x.cb.checked).map((x) => x.c.sel);
-    const preview = () => openBubble(el, { mode: 'preview', title: title.value || '（見出し）', body: body.value, link: safeUrl(link.value) });
+    const preview = () => openBubble(el, { mode: 'preview', title: title.value || '（見出し）', body: body.value, shows: type.value === 'field' ? shows.value : '', link: safeUrl(link.value) });
     const copy = async () => {
       const t = type.value;
       if (t !== 'help' && !targets().length) { msg.className = 'msg ng'; msg.textContent = '対象の指定を1つ以上選んでください'; return; }
       const item = {
         id: 'NEW-' + Date.now().toString(36).toUpperCase(),
         status: 'テスト',
-        type: { tip: 'ヒント', tour: 'ツアー', help: 'ヘルプ' }[t],
+        type: { tip: 'ヒント', tour: 'ツアー', help: 'ヘルプ', field: '項目' }[t],
         page: page.value.trim(),
       };
       if (t !== 'help') item.target = targets().join(' || ');
       item.title = title.value.trim();
       if (body.value.trim()) item.body = body.value.trim();
+      if (t === 'field' && shows.value.trim()) item.shows = shows.value.trim();
       if (link.value.trim()) item.link = link.value.trim();
       if (t === 'tour') {
         item.tour = tourName.value.trim();
@@ -957,6 +1166,7 @@
       candBox,
       h('label', { class: 'f' }, '見出し', title),
       h('label', { class: 'f' }, '本文', body),
+      showsBox,
       h('label', { class: 'f' }, 'リンク', link),
       tourBox,
       actBox,
@@ -970,6 +1180,7 @@
   // ---------------------------------------------------------------- 公開する操作
   async function start(opts) {
     if (started) return;
+    try { if (window.top !== window) return; } catch (e) { return; } // お客様画面の小窓などの中では動かない
     const de = document.documentElement;
     if (de.hasAttribute(RUN_ATTR)) return; // 拡張機能とタグの両方があるときは、先に動いた方だけ
     de.setAttribute(RUN_ATTR, (opts && opts.mode) || 'tag');
@@ -1001,13 +1212,14 @@
     ensureUI();
     if (!observer) watch();
     clearTips();
+    clearBadges();
     missing.clear();
     onRoute();
     return true;
   }
   function setHidden(v) {
     cfg.hidden = !!v;
-    if (v) { hideTourUI(); closeBubble(); }
+    if (v) { hideTourUI(); closeField(); if (ui && !ui.pv.hidden) { ui.pv.hidden = true; pvLayout(); } }
     refresh();
     if (!v) resumeTour();
   }
