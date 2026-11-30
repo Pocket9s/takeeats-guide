@@ -16,10 +16,10 @@
   'use strict';
   if (window.TEGuide) return;
 
-  const VERSION = '0.2.0';
+  const VERSION = '0.3.0';
   const HOST_ID = 'te-guide-host';
   const RUN_ATTR = 'data-te-guide';
-  const KEYS = { tour: 'teGuide.tour', cid: 'teGuide.cid', defs: 'teGuide.defs', fields: 'teGuide.fields', pv: 'teGuide.pv' };
+  const KEYS = { tour: 'teGuide.tour', cid: 'teGuide.cid', defs: 'teGuide.defs', fields: 'teGuide.fields', pv: 'teGuide.pv', seen: 'teGuide.seen' };
   const DEFAULTS = {
     source: '', // ガイド定義のURL（GASウェブアプリ、またはJSONファイル）
     logUrl: '', // ログの送り先。空なら source と同じ（JSONファイルなら送らない）
@@ -45,6 +45,8 @@
   const tips = new Map(); // id -> { item, el, mk }
   const badges = new Map(); // id -> { item, el, mk, n }（設定項目の番号札）
   let pv = null; // お客様画面の小窓 { url, title, pad }
+  let pg = null; // 画面のガイド（このページでできること） { steps, i, key, auto }
+  let autoTimer = 0;
   const missing = new Set();
   const timers = [];
   let observer = null;
@@ -147,7 +149,7 @@
     }
   }
 
-  const TYPE = { help: 'help', 'ヘルプ': 'help', tip: 'tip', 'ヒント': 'tip', tour: 'tour', 'ツアー': 'tour', field: 'field', '項目': 'field', preview: 'preview', 'プレビュー': 'preview' };
+  const TYPE = { help: 'help', 'ヘルプ': 'help', tip: 'tip', 'ヒント': 'tip', tour: 'tour', 'ツアー': 'tour', field: 'field', '項目': 'field', preview: 'preview', 'プレビュー': 'preview', page: 'page', 'ページ': 'page' };
   function normalize(raw) {
     const live = (s) => /^(公開|true|on|live)$/i.test(s);
     const test = (s) => /^(テスト|test)$/i.test(s);
@@ -424,6 +426,16 @@
 .r.pvwide .fab{right:436px}
 .r.pvwide .panel{right:432px}
 .r.pvsheet .fab{display:none}
+.launch{position:fixed;z-index:5;right:calc(max(16px,env(safe-area-inset-right)) + 62px);bottom:calc(max(16px,env(safe-area-inset-bottom)) + 6px);height:40px;padding:0 16px 0 12px;border-radius:20px;border:2px solid var(--brand);background:#fff;color:#b8400c;font-weight:700;font-size:13.5px;line-height:1;box-shadow:0 4px 14px rgba(0,0,0,.18);cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.launch:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.launch span{font-size:11px}
+.r.pvwide .launch{right:498px}
+.r.pvsheet .launch{display:none}
+.dim{position:fixed;inset:0;z-index:3;background:rgba(20,16,12,.5)}
+.bub.intro{width:min(440px,calc(100vw - 24px));padding:20px 22px}
+.bub.intro b{font-size:17px}
+.bub .lead{font-size:12px;color:#ffb08a;font-weight:700;margin:0 0 4px}
+.bub .skip{background:none;border:0;color:#bbb;font-size:12.5px;text-decoration:underline;cursor:pointer;margin-right:auto;padding:8px 0}
 `;
 
   function ensureUI() {
@@ -447,13 +459,15 @@
       fab: h('button', { class: 'fab', type: 'button', 'aria-label': 'この画面のヘルプ', title: 'この画面のヘルプ', hidden: true, onclick: togglePanel }, '?'),
       panel: h('div', { class: 'panel', role: 'dialog', 'aria-label': 'この画面のヘルプ', hidden: true }),
       pv: h('div', { class: 'pv', role: 'dialog', 'aria-label': 'お客様の画面', hidden: true }),
+      dim: h('div', { class: 'dim', hidden: true }),
+      launch: h('button', { class: 'launch', type: 'button', hidden: true, onclick: () => startPageGuide(false) }, h('span', { 'aria-hidden': 'true' }, '▶'), 'このページでできること'),
       toast: h('div', { class: 'toast', hidden: true }),
       hl: h('div', { class: 'hl', hidden: true }),
       pickbar: h('div', { class: 'pickbar', hidden: true }, 'ガイドを付けたい場所をクリック（Escで終了）'),
       pick: h('div', { class: 'pick', hidden: true }),
     };
     ui.r = r;
-    r.append(ui.layer, ui.pv, ui.spot, ui.bub, ui.fab, ui.panel, ui.toast, ui.hl, ui.pickbar, ui.pick);
+    r.append(ui.layer, ui.pv, ui.dim, ui.spot, ui.bub, ui.launch, ui.fab, ui.panel, ui.toast, ui.hl, ui.pickbar, ui.pick);
     root.append(r);
     // 入力中のキー操作を管理画面のショートカットに渡さない
     root.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
@@ -480,7 +494,9 @@
     ensureUI();
     const b = ui.bub;
     b.textContent = '';
+    b.className = 'bub' + (o.cls ? ' ' + o.cls : '');
     b.append(closeBtn(() => (o.onClose ? o.onClose() : closeField())));
+    if (o.lead) b.append(h('p', { class: 'lead' }, o.lead));
     if (o.title) b.append(h('b', {}, o.title));
     if (o.body) b.append(h('p', {}, o.body));
     if (o.shows) b.append(h('p', { class: 'shows' }, 'お客様の画面では：' + o.shows));
@@ -537,6 +553,7 @@
     p.textContent = '';
     p.append(closeBtn(closePanel), h('h2', {}, 'この画面のヘルプ'));
     if (page.fields.length) {
+      p.append(h('div', { class: 'sec' }, h('button', { class: 'tourbtn', type: 'button', onclick: () => startPageGuide(false) }, '▶ このページでできること（ガイドを流す）')));
       const on = fieldsOn();
       p.append(h('div', { class: 'sec' },
         h('div', { class: 'fhead' }, h('h3', {}, 'この画面の設定項目'),
@@ -579,6 +596,7 @@
       tips: on.filter((x) => x.type === 'tip'),
       fields: on.filter((x) => x.type === 'field'),
       preview: on.find((x) => x.type === 'preview') || null,
+      intro: on.find((x) => x.type === 'page') || null,
       tours: names.filter((n) => { const s = tourSteps(n); return s.length && pageMatches(s[0].page); }),
     };
   }
@@ -604,7 +622,7 @@
   }
   function makeBadge(it) {
     const mk = h('button', { class: 'num', type: 'button', hidden: true });
-    mk.addEventListener('click', (e) => { e.stopPropagation(); const b = badges.get(it.id); if (b) showField(b.item, b.n); });
+    mk.addEventListener('click', (e) => { e.stopPropagation(); if (pg) return; const b = badges.get(it.id); if (b) showField(b.item, b.n); });
     return mk;
   }
   function placeBadge(b) {
@@ -618,6 +636,100 @@
   function clearBadges() {
     for (const b of badges.values()) b.mk.remove();
     badges.clear();
+  }
+
+  // ---------------------------------------------------------------- 画面のガイド（このページでできること）
+  // テックタッチ型：その画面を初めて開いたときに1回だけ自動で始まり、以後は「このページでできること」ボタンからいつでも流せる
+  function pgKey(page) { return (page.intro && page.intro.id) || String(page.fields[0].page).split('\n')[0]; }
+  const seenMap = () => store.get(KEYS.seen, ls) || {};
+  function markSeen(key) { const m = seenMap(); m[key] = Date.now(); store.set(KEYS.seen, m, ls); }
+  function guideSteps(page) {
+    const steps = [{ kind: 'intro' }];
+    page.fields.forEach((it, i) => { if (findTarget(it.target)) steps.push({ kind: 'field', it, n: i + 1 }); });
+    steps.push({ kind: 'end' });
+    return steps;
+  }
+  function startPageGuide(auto) {
+    if (!defs || !ui) return;
+    const page = pageItems();
+    if (!page.fields.length) return;
+    const steps = guideSteps(page);
+    if (steps.length < 3) { toast('この画面のガイドの対象が見つかりませんでした'); return; }
+    closePanel();
+    closeField();
+    if (tourState()) endTour(false, 'pageguide');
+    pg = { steps, i: 0, key: pgKey(page), auto, intro: page.intro };
+    markSeen(pg.key);
+    log('pageguide_start', pg.key, auto ? 'auto' : 'manual');
+    pgShow();
+  }
+  function pgShow() {
+    if (!pg) return;
+    const st = pg.steps[pg.i];
+    const total = pg.steps.length - 2; // 項目の数（はじめと終わりを除く）
+    ui.layer.hidden = true; // ガイド中は ! や番号札を隠して、光っている場所に目が行くようにする
+    ui.spot.hidden = true;
+    ui.dim.hidden = true;
+    if (st.kind === 'intro') {
+      ui.dim.hidden = false;
+      const nav = h('div', { class: 'nav' },
+        h('button', { class: 'skip', type: 'button', onclick: () => pgEnd(false, 'skip') }, 'スキップ'),
+        btn('ガイドを見る（' + total + '項目）', 'pri', () => pgMove(1)));
+      openBubble(null, {
+        mode: 'pg', cls: 'intro',
+        lead: pg.auto ? 'はじめてこの画面を開いた方へ' : '',
+        title: (pg.intro && pg.intro.title) || 'この画面でできること',
+        body: (pg.intro && pg.intro.body) || 'この画面の設定項目を、順番に紹介します。',
+        nav,
+        onClose: () => pgEnd(false, 'close'),
+      });
+    } else if (st.kind === 'field') {
+      const el = findTarget(st.it.target);
+      if (!el) { pg.steps.splice(pg.i, 1); return pgShow(); }
+      const r = el.getBoundingClientRect();
+      if (r.top < 60 || r.bottom > innerHeight - 160) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const nav = h('div', { class: 'nav' }, h('span', { class: 'cnt' }, pg.i + ' / ' + total),
+        btn('戻る', 'sub', () => pgMove(-1)), btn('次へ', 'pri', () => pgMove(1)));
+      openBubble(el, { mode: 'pg', title: st.it.title, body: st.it.body, shows: st.it.shows, link: st.it.link, placement: st.it.placement, nav, onClose: () => pgEnd(false, 'close') });
+      bubble.spot = el;
+      ui.spot.hidden = false;
+      log('pageguide_step', st.it.id, pg.i);
+    } else {
+      const anchor = ui.launch.hidden ? null : ui.launch;
+      const nav = h('div', { class: 'nav' }, btn('戻る', 'sub', () => pgMove(-1)), btn('完了', 'pri', () => pgEnd(true)));
+      openBubble(anchor, {
+        mode: 'pg', placement: 'top',
+        title: 'このガイドは、いつでも見直せます',
+        body: '画面右下の「このページでできること」を押すと、今のガイドがもう一度流れます。項目ごとの説明は「？」ボタンからも見られます。',
+        nav,
+        onClose: () => pgEnd(true),
+      });
+      if (anchor) { bubble.spot = anchor; ui.spot.hidden = false; } else ui.dim.hidden = false;
+    }
+    scheduleLayout();
+  }
+  function pgMove(d) {
+    if (!pg) return;
+    pg.i = clamp(pg.i + d, 0, pg.steps.length - 1);
+    pgShow();
+  }
+  function pgEnd(done, reason) {
+    if (!pg) return;
+    log(done ? 'pageguide_done' : 'pageguide_close', pg.key, reason || pg.i);
+    pg = null;
+    if (!ui) return;
+    ui.layer.hidden = false;
+    ui.dim.hidden = true;
+    ui.spot.hidden = true;
+    closeBubble();
+  }
+  function maybeAutoGuide() {
+    if (!defs || !defs.enabled || defs.autoGuide === false || cfg.hidden || pg || tour || tourState() || picker) return;
+    if (defs.exclude && pageMatches(defs.exclude)) return;
+    const page = pageItems();
+    if (!page.fields.length || seenMap()[pgKey(page)]) return;
+    if (guideSteps(page).length < 3) return;
+    startPageGuide(true);
   }
 
   // ---------------------------------------------------------------- お客様画面の小窓
@@ -758,13 +870,16 @@
     if (!defs || !defs.enabled || cfg.hidden || (defs.exclude && pageMatches(defs.exclude))) {
       clearTips();
       clearBadges();
+      pgEnd(false, 'hidden');
       ui.fab.hidden = true;
+      ui.launch.hidden = true;
       closePanel();
       if (!ui.pv.hidden) { ui.pv.hidden = true; ui.pv.textContent = ''; pvLayout(); pv = null; }
       return;
     }
     const page = pageItems();
     ui.fab.hidden = !(page.helps.length || page.tours.length || page.fields.length || page.preview);
+    ui.launch.hidden = !page.fields.length;
     if (ui.fab.hidden) closePanel();
     const seen = new Set();
     for (const it of page.tips) {
@@ -807,6 +922,7 @@
     scheduleLayout();
   }
   function onRoute() {
+    pgEnd(false, 'route');
     closePanel();
     if (bubble && bubble.mode === 'tip') closeBubble();
     refresh();
@@ -815,6 +931,9 @@
     resumeTour();
     // 保存して画面が読み直されたら、小窓も開き直す（保存した内容が見える）
     if (store.get(KEYS.pv, ss) && defs && defs.enabled && !cfg.hidden && !(defs.exclude && pageMatches(defs.exclude))) openPreview(false);
+    // 画面が落ち着いてから始める（項目が後から描かれる画面もあるため）
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(maybeAutoGuide, 1200);
   }
   // 画面の変更でヒントの対象が見つからなくなったら記録する（仕様変更に気づくため）
   function checkMissing() {
@@ -831,11 +950,12 @@
   function onOutside(e) {
     if (!ui || e.composedPath().includes(host)) return;
     closePanel();
-    if (bubble && bubble.mode !== 'tour') closeField();
+    if (bubble && bubble.mode !== 'tour' && bubble.mode !== 'pg') closeField();
   }
   function onKey(e) {
     if (e.key !== 'Escape' || !ui) return;
     if (picker) return stopPick();
+    if (pg) return pgEnd(false, 'esc');
     if (tour) return endTour(false, 'esc');
     closePanel();
     closeField();
@@ -867,6 +987,7 @@
     return store.set(KEYS.tour, v, ss);
   }
   function startTour(name) {
+    pgEnd(false, 'tour');
     closePanel();
     closeField();
     tourState({ name, i: 0, at: Date.now() });
@@ -1219,7 +1340,7 @@
   }
   function setHidden(v) {
     cfg.hidden = !!v;
-    if (v) { hideTourUI(); closeField(); if (ui && !ui.pv.hidden) { ui.pv.hidden = true; pvLayout(); } }
+    if (v) { hideTourUI(); pgEnd(false, 'hidden'); closeField(); if (ui && !ui.pv.hidden) { ui.pv.hidden = true; pvLayout(); } }
     refresh();
     if (!v) resumeTour();
   }
@@ -1232,6 +1353,8 @@
     stopPick,
     setHidden,
     findTarget,
+    startPageGuide: () => startPageGuide(false),
+    resetSeen: () => store.del(KEYS.seen, ls),
     get running() { return started && !!defs; },
   };
 
