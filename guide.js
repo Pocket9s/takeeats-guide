@@ -628,7 +628,7 @@
     if (u.includes('\u0000') || !/^\/(?!\/)/.test(u) || /^\/manage(\/|$)/.test(u)) u = '/';
     return u;
   }
-  const PV_BLOCK = /注文する|注文を確定|注文手続|購入|支払|決済|確定|送信|ログイン|会員登録|新規登録|退会/;
+  const PV_BLOCK = /注文(する|を確定|手続|へ|に進)|購入|支払|決済|確定|送信|ログイン|会員登録|新規登録|退会/;
   function guardFrame(ifr) {
     let w;
     let d;
