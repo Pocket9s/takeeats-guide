@@ -16,7 +16,7 @@
   'use strict';
   if (window.TEGuide) return;
 
-  const VERSION = '0.3.0';
+  const VERSION = '0.3.1';
   const HOST_ID = 'te-guide-host';
   const RUN_ATTR = 'data-te-guide';
   const KEYS = { tour: 'teGuide.tour', cid: 'teGuide.cid', defs: 'teGuide.defs', fields: 'teGuide.fields', pv: 'teGuide.pv', seen: 'teGuide.seen' };
@@ -1077,8 +1077,10 @@
         hideTourUI();
         setTimeout(showStep, 450); // 同じ画面で続くとき。画面が切り替わる場合は次の画面で再開する
       };
-      el.addEventListener('click', fn, { capture: true, once: true });
-      tour.cleanup = () => el.removeEventListener('click', fn, true);
+      // 文字だけを指していても、押されるのはボタン全体なので、押せる要素に付ける
+      const hit = (el.closest && el.closest('button,a,[role="button"],label,summary')) || el;
+      hit.addEventListener('click', fn, { capture: true, once: true });
+      tour.cleanup = () => hit.removeEventListener('click', fn, true);
     }
     log('tour_step', step.id, st.i + 1);
     scheduleLayout();
