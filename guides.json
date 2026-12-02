@@ -1,6 +1,6 @@
 {
   "enabled": true,
-  "exclude": "/manage/login\n/manage/password/**\n/editor/login\n/editor/password/**",
+  "exclude": "/manage/login\n/manage/password/**\n/editor/login\n/editor/password/**\ndashboard.take-eats.jp/**\napi.take-eats.jp/**",
   "note": "テイクイーツ店舗管理画面（{ブランド}.take-eats.jp/manage）用。2026-11-30 にデモ環境の画面構成から作成。status はすべて「テスト」で、内容を確かめてから「公開」にする",
   "items": [
     {"id": "H001", "status": "テスト", "type": "ヘルプ", "page": "/manage/**", "title": "急な休業で、今日の注文を止めたい", "body": "「店舗」の一覧で、止めたい店舗の「注文の受付状態」を「休止中」に切り替えます。\n再開する日時を決めておきたいときは、店舗名を押して開く編集画面の「注文の受付状態」で指定できます。", "link": "/manage/shop"},
