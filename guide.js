@@ -1049,10 +1049,11 @@
     clUpdate();
     const clActive = clOn();
     ui.fab.hidden = !(page.helps.length || page.tours.length || page.fields.length || page.preview);
-    if (clActive && clRemain() > 0) {
+    if (clActive) {
+      // 全部済んでもデモモードの間は、開店の申請の案内を開けるように残す
       ui.launch.hidden = false;
       ui.launch.classList.add('cl');
-      ui.launch.lastChild.textContent = '開店まであと' + clRemain() + 'ステップ';
+      ui.launch.lastChild.textContent = clRemain() > 0 ? '開店まであと' + clRemain() + 'ステップ' : '開店の申請へ';
       ui.launch.onclick = openChecklist;
     } else {
       ui.launch.hidden = !page.fields.length;
