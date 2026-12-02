@@ -16,10 +16,10 @@
   'use strict';
   if (window.TEGuide) return;
 
-  const VERSION = '0.5.0';
+  const VERSION = '0.6.0';
   const HOST_ID = 'te-guide-host';
   const RUN_ATTR = 'data-te-guide';
-  const KEYS = { tour: 'teGuide.tour', cid: 'teGuide.cid', defs: 'teGuide.defs', fields: 'teGuide.fields', pv: 'teGuide.pv', seen: 'teGuide.seen' };
+  const KEYS = { tour: 'teGuide.tour', cid: 'teGuide.cid', defs: 'teGuide.defs', fields: 'teGuide.fields', pv: 'teGuide.pv', seen: 'teGuide.seen', go: 'teGuide.go' };
   const DEFAULTS = {
     source: '', // ガイド定義のURL（GASウェブアプリ、またはJSONファイル）
     logUrl: '', // ログの送り先。空なら source と同じ（JSONファイルなら送らない）
@@ -149,7 +149,7 @@
     }
   }
 
-  const TYPE = { help: 'help', 'ヘルプ': 'help', tip: 'tip', 'ヒント': 'tip', tour: 'tour', 'ツアー': 'tour', field: 'field', '項目': 'field', preview: 'preview', 'プレビュー': 'preview', page: 'page', 'ページ': 'page' };
+  const TYPE = { help: 'help', 'ヘルプ': 'help', tip: 'tip', 'ヒント': 'tip', tour: 'tour', 'ツアー': 'tour', field: 'field', '項目': 'field', preview: 'preview', 'プレビュー': 'preview', page: 'page', 'ページ': 'page', suggest: 'suggest', 'おすすめ': 'suggest' };
   function normalize(raw) {
     const live = (s) => /^(公開|true|on|live)$/i.test(s);
     const test = (s) => /^(テスト|test)$/i.test(s);
@@ -163,6 +163,7 @@
         title: String(x.title || '').trim(),
         body: String(x.body || '').trim(),
         shows: String(x.shows || '').trim(), // 項目：お客様の画面ではどう見えるか
+        recipe: norm(x.recipe), // おすすめ：開く施策レシピ
         url: String(x.url || '').trim(), // プレビュー：お客様画面のパス（{1} は page の * に当たった部分）
         link: safeUrl(x.link),
         tour: norm(x.tour),
@@ -196,7 +197,24 @@
         finish: cl.finish ? { title: String(cl.finish.title || ''), body: String(cl.finish.body || '') } : null,
       }
       : null;
-    return { enabled: !(raw && raw.enabled === false), exclude: String((raw && raw.exclude) || ''), items, checklist };
+    const rc = raw && raw.recipes;
+    const recipes = rc && Array.isArray(rc.items) && (live(norm(rc.status || '公開')) || (cfg.showTest && test(norm(rc.status))))
+      ? {
+        title: String(rc.title || '集客・販促のやり方'),
+        pages: String(rc.pages || ''),
+        launchPages: String(rc.launchPages || ''),
+        items: rc.items.map((r) => ({
+          id: norm(r.id), title: String(r.title || ''), purpose: String(r.purpose || ''), forWhom: String(r.forWhom || ''),
+          minutes: String(r.minutes || ''), customer: String(r.customer || ''), preview: safeUrl(r.preview),
+          places: (r.places || []).map((x) => ({ label: String(x.label || ''), text: String(x.text || '') })),
+          steps: (r.steps || []).map((x) => ({ text: String(x.text || ''), link: safeUrl(x.link), page: String(x.page || ''), target: String(x.target || ''), title: String(x.title || ''), body: String(x.body || '') })),
+          copies: (r.copies || []).map((x) => ({ label: String(x.label || ''), text: String(x.text || '') })),
+          fill: r.fill && r.fill.page ? { page: String(r.fill.page), label: String(r.fill.label || 'おすすめの設定を入れる'), note: String(r.fill.note || ''), fields: (r.fill.fields || []).map((f) => ({ sel: String(f.sel || ''), value: f.value })) } : null,
+          note: String(r.note || ''),
+        })).filter((r) => r.id && r.title),
+      }
+      : null;
+    return { enabled: !(raw && raw.enabled === false), exclude: String((raw && raw.exclude) || ''), items, checklist, recipes };
   }
 
   // ---------------------------------------------------------------- ログ
@@ -356,7 +374,22 @@
     return String(spec || '').split('&&').every((x) => !x.trim() || !!findTarget(x.trim()));
   }
 
+  function byTextRe(src) {
+    let re;
+    try { re = new RegExp(src); } catch (e) { return null; }
+    let best = null;
+    let bestLen = Infinity;
+    for (const el of document.querySelectorAll('div,p,span,li,td,dd,strong,b')) {
+      const tx = el.textContent;
+      if (!tx || tx.length >= bestLen || !re.test(norm(tx)) || !isVisible(el)) continue;
+      best = el;
+      bestLen = tx.length;
+    }
+    return best;
+  }
+
   function findOne(s) {
+    if (/^textre:/i.test(s)) return byTextRe(s.slice(7));
     if (/^contains:/i.test(s)) return byContains(s.slice(9));
     if (/^textin:/i.test(s)) return byTextIn(s.slice(7));
     if (/^filled:/i.test(s)) return byValue(s.slice(7), true);
@@ -506,6 +539,29 @@
 .clfin{border-radius:10px;padding:12px;background:#fff1e8;border:1px solid #f3c3a8}
 .clfin b{display:block;font-size:14.5px;margin-bottom:4px}
 .clfin p{margin:0;font-size:13px;white-space:pre-wrap;color:#4a433c}
+.clfin .btn{margin-top:10px}
+.rcl{display:flex;flex-direction:column;gap:8px}
+.rcl button{text-align:left;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 12px;cursor:pointer;line-height:1.45}
+.rcl button:hover{border-color:#f3c3a8;background:#fff8f2}
+.rcl b{display:block;font-size:14px}
+.rcl small{display:block;color:#5d564f;font-size:12.5px;margin-top:2px}
+.rcp .back{background:none;border:0;color:#b8400c;font-weight:600;font-size:12.5px;cursor:pointer;padding:0;align-self:flex-start}
+.rcp dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:13px}
+.rcp dt{color:var(--muted);font-weight:700;font-size:12px}
+.rcp dd{margin:0}
+.rcbox{border-radius:10px;padding:10px 12px;background:#f4f8fd;border:1px solid #d6e3f5;font-size:13px}
+.rcbox b{display:block;font-size:12px;color:#1f56a8;margin-bottom:4px}
+.rcsteps{margin:0;padding-left:1.3em;display:flex;flex-direction:column;gap:8px;font-size:13.5px}
+.rcsteps .btn{margin-top:4px;padding:5px 10px;min-height:28px;font-size:12px}
+.rccp{border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.rccp b{display:block;font-size:12px;color:var(--muted)}
+.rccp pre{margin:4px 0 6px;white-space:pre-wrap;font:inherit;font-size:13px}
+.rcpl{margin:0;padding:0;list-style:none;font-size:13px;display:flex;flex-direction:column;gap:4px}
+.rcpl b{font-weight:700}
+.sg{position:fixed;z-index:5;left:max(12px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom));width:min(340px,calc(100vw - 24px));background:#fff;border-radius:14px;box-shadow:0 10px 32px rgba(0,0,0,.22);padding:14px 16px;border-left:4px solid var(--brand)}
+.sg b{display:block;font-size:14.5px;margin-right:24px;line-height:1.45}
+.sg p{margin:6px 0 10px;font-size:13px;color:#4a433c;white-space:pre-wrap}
+.r.pvsheet .sg{display:none}
 .dim{position:fixed;inset:0;z-index:3;background:rgba(20,16,12,.5)}
 .bub.intro{width:min(440px,calc(100vw - 24px));padding:20px 22px}
 .bub.intro b{font-size:17px}
@@ -534,6 +590,7 @@
       fab: h('button', { class: 'fab', type: 'button', 'aria-label': 'この画面のヘルプ', title: 'この画面のヘルプ', hidden: true, onclick: togglePanel }, '?'),
       panel: h('div', { class: 'panel', role: 'dialog', 'aria-label': 'この画面のヘルプ', hidden: true }),
       pv: h('div', { class: 'pv', role: 'dialog', 'aria-label': 'お客様の画面', hidden: true }),
+      sg: h('div', { class: 'sg', role: 'status', hidden: true }),
       dim: h('div', { class: 'dim', hidden: true }),
       launch: h('button', { class: 'launch', type: 'button', hidden: true }, h('span', { 'aria-hidden': 'true' }, '▶'), h('span', { class: 'lt' }, 'このページでできること')),
       toast: h('div', { class: 'toast', hidden: true }),
@@ -542,7 +599,7 @@
       pick: h('div', { class: 'pick', hidden: true }),
     };
     ui.r = r;
-    r.append(ui.layer, ui.pv, ui.dim, ui.spot, ui.bub, ui.launch, ui.fab, ui.panel, ui.toast, ui.hl, ui.pickbar, ui.pick);
+    r.append(ui.layer, ui.pv, ui.sg, ui.dim, ui.spot, ui.bub, ui.launch, ui.fab, ui.panel, ui.toast, ui.hl, ui.pickbar, ui.pick);
     root.append(r);
     // 入力中のキー操作を管理画面のショートカットに渡さない
     root.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
@@ -626,8 +683,12 @@
     const page = pageItems();
     const p = ui.panel;
     p.textContent = '';
-    p.classList.remove('clp');
+    p.classList.remove('clp', 'rcp');
     p.append(closeBtn(closePanel), h('h2', {}, 'この画面のヘルプ'));
+    if (defs.recipes && pageMatches(defs.recipes.pages)) {
+      p.append(h('div', { class: 'sec' }, h('h3', {}, '集客・販促のやり方（目的から選ぶ）'),
+        defs.recipes.items.map((r) => h('button', { class: 'tourbtn', type: 'button', onclick: () => openRecipe(r.id) }, '▶ ' + r.title))));
+    }
     if (page.fields.length) {
       p.append(h('div', { class: 'sec' }, h('button', { class: 'tourbtn', type: 'button', onclick: () => startPageGuide(false) }, '▶ このページでできること（ガイドを流す）')));
       const on = fieldsOn();
@@ -673,6 +734,7 @@
       fields: on.filter((x) => x.type === 'field'),
       preview: on.find((x) => x.type === 'preview') || null,
       intro: on.find((x) => x.type === 'page') || null,
+      suggests: on.filter((x) => x.type === 'suggest'),
       tours: names.filter((n) => { const s = tourSteps(n); return s.length && pageMatches(s[0].page); }),
     };
   }
@@ -861,7 +923,7 @@
     ensureUI();
     const url = direct ? direct.url : previewUrl(it);
     if (pv && pv.url === url && !ui.pv.hidden) return;
-    pv = { ...(pv || {}), url, title: it.title };
+    pv = { ...(pv || {}), url, title: it.title, direct: !!direct };
     store.set(KEYS.pv, 1, ss);
     const ifr = h('iframe', { title: 'お客様の画面', src: url });
     ifr.addEventListener('load', () => guardFrame(ifr));
@@ -947,6 +1009,7 @@
     const next = cl.steps.find((x) => !st.done[x.id]);
     const p = ui.panel;
     p.textContent = '';
+    p.classList.remove('rcp');
     p.classList.add('clp');
     p.append(closeBtn(closePanel), h('h2', {}, cl.title));
     if (cl.lead) p.append(h('p', { class: 'clsum' }, cl.lead));
@@ -967,7 +1030,8 @@
           acts.childNodes.length ? acts : null,
           self));
     })));
-    if (!next && cl.finish) p.append(h('div', { class: 'clfin' }, h('b', {}, cl.finish.title), h('p', {}, cl.finish.body)));
+    if (!next && cl.finish) p.append(h('div', { class: 'clfin' }, h('b', {}, cl.finish.title), h('p', {}, cl.finish.body),
+      defs.recipes ? btn('開店したらまずやること（集客のやり方）', 'pri', openRecipes) : null));
     const page = pageItems();
     const foot = h('div', { class: 'foot btns' }, btn('お店の注文ページを見る', 'lite', () => { closePanel(); openPreview(true, { id: 'cl', url: '/', title: 'あなたのお店の注文ページ', body: 'お客様にはこう見えます。設定を進めるほど、ここが整っていきます。小窓の中では注文できません。' }); }));
     if (page.fields.length) foot.append(btn('このページでできること', 'lite', () => startPageGuide(false)));
@@ -978,6 +1042,130 @@
     renderChecklist();
     ui.panel.hidden = false;
     log('checklist_open', '', clRemain());
+  }
+
+  // ---------------------------------------------------------------- 施策レシピ（集客・販促のやり方）
+  // 道具（クーポン・QR）ではなく「目的」から選び、お客様に起きること・置き場所・例文・手順まで見せる
+  const fillTpl = (t) => String(t || '').replace(/\{URL\}/g, location.origin + '/');
+  function rcList() { return (defs && defs.recipes && defs.recipes.items) || []; }
+  function openRecipes() {
+    ensureUI();
+    closeField();
+    const rc = defs.recipes;
+    const p = ui.panel;
+    p.textContent = '';
+    p.classList.add('rcp');
+    p.append(closeBtn(closePanel), h('h2', {}, rc.title),
+      h('p', { class: 'clsum' }, 'やりたいことから選んでください。お客様に何が起きるか、何をすればいいかを順に案内します。'),
+      h('div', { class: 'rcl' }, rc.items.map((r) => h('button', { type: 'button', onclick: () => openRecipe(r.id) },
+        h('b', {}, r.title), h('small', {}, (r.minutes ? '目安 ' + r.minutes + '｜' : '') + r.forWhom)))));
+    p.hidden = false;
+    log('recipe_list');
+  }
+  function openRecipe(id) {
+    const r = rcList().find((x) => x.id === id);
+    if (!r) return;
+    ensureUI();
+    closeField();
+    const p = ui.panel;
+    p.textContent = '';
+    p.classList.add('rcp');
+    p.append(closeBtn(closePanel),
+      h('button', { class: 'back', type: 'button', onclick: openRecipes }, '← ほかのやり方'),
+      h('h2', {}, r.title),
+      h('dl', {}, h('dt', {}, '目的'), h('dd', {}, r.purpose), h('dt', {}, 'こんなお店に'), h('dd', {}, r.forWhom), r.minutes ? [h('dt', {}, '目安'), h('dd', {}, r.minutes)] : null));
+    if (r.customer) {
+      p.append(h('div', { class: 'rcbox' }, h('b', {}, 'お客様に起きること'), r.customer,
+        r.preview ? h('div', { class: 'btns', style: 'margin-top:8px' }, btn('お客様の画面で見る', 'lite', () => { closePanel(); openPreview(true, { id: r.id, url: r.preview, title: r.title, body: 'お客様のスマホではこう見えます。小窓の中では注文できません。' }); })) : null));
+    }
+    if (r.places.length) p.append(h('div', { class: 'sec' }, h('h3', {}, '置き場所・使い方の例'), h('ul', { class: 'rcpl' }, r.places.map((x) => h('li', {}, h('b', {}, x.label), '：' + x.text)))));
+    if (r.steps.length) {
+      p.append(h('div', { class: 'sec' }, h('h3', {}, 'やること'), h('ol', { class: 'rcsteps' }, r.steps.map((x) => {
+        const here = x.target && (!x.page || pageMatches(x.page)) && findTarget(x.target);
+        const go = here ? btn('この画面で場所を見る', 'lite', () => rcShow(x)) : x.link ? btn('この画面へ', 'lite', () => rcGo(x)) : null;
+        return h('li', {}, x.text, go ? h('div', {}, go) : null);
+      }))));
+    }
+    if (r.fill && pageMatches(r.fill.page)) {
+      p.append(h('div', { class: 'clfin' }, h('b', {}, '入力を手伝います'), h('p', {}, r.fill.note || 'おすすめの値を入力欄に入れます。保存はしないので、内容を確かめてから保存してください。'),
+        btn(r.fill.label, 'pri', () => rcFill(r))));
+    }
+    if (r.copies.length) {
+      p.append(h('div', { class: 'sec' }, h('h3', {}, 'そのまま使える例文'), r.copies.map((c) => {
+        const text = fillTpl(c.text);
+        return h('div', { class: 'rccp' }, h('b', {}, c.label), h('pre', {}, text),
+          btn('コピー', 'lite', async () => { const ok = await copyText(text); toast(ok ? 'コピーしました。お店の言葉に直して使ってください' : 'コピーできませんでした'); log('recipe_copy', r.id, c.label); }));
+      })));
+    }
+    if (r.note) p.append(h('p', { class: 'note' }, r.note));
+    p.hidden = false;
+    log('recipe_open', r.id);
+  }
+  async function rcShow(x) {
+    closePanel();
+    const el = await waitFor(() => findTarget(x.target), 5000);
+    if (!el) { toast('この画面では場所が見つかりませんでした'); return; }
+    const r = el.getBoundingClientRect();
+    if (r.top < 60 || r.bottom > innerHeight - 160) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    openBubble(el, { mode: 'field', title: x.title || x.text, body: x.body });
+    bubble.spot = el;
+    ui.spot.hidden = false;
+    scheduleLayout();
+  }
+  function rcGo(x) {
+    if (x.target) store.set(KEYS.go, { target: x.target, title: x.title || x.text, body: x.body, page: x.page, at: Date.now() }, ss);
+    closePanel();
+    if (x.link && x.link !== location.pathname) location.href = x.link;
+    else if (x.target) rcShow(x);
+  }
+  // 画面を移った先で、案内する場所を光らせる
+  function rcResume() {
+    const g = store.get(KEYS.go, ss);
+    if (!g) return;
+    if (Date.now() - g.at > 5 * 60 * 1000) { store.del(KEYS.go, ss); return; }
+    if (g.page && !pageMatches(g.page)) return;
+    store.del(KEYS.go, ss);
+    setTimeout(() => rcShow(g), 600);
+  }
+  // 入力欄におすすめの値を入れる（保存はしない）
+  function setVal(el, v) {
+    if (el.type === 'checkbox' || el.type === 'radio') { if (!!v !== el.checked) el.click(); return; }
+    const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, String(v));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  async function rcFill(r) {
+    let n = 0;
+    for (const f of r.fill.fields) {
+      const el = await waitFor(() => document.querySelector(f.sel), 1500);
+      if (!el) continue;
+      setVal(el, f.value);
+      n++;
+      await new Promise((res) => setTimeout(res, 150)); // 選び直しで出てくる欄を待つ
+    }
+    closePanel();
+    toast(n ? 'おすすめの設定を入れました（まだ保存されていません）。内容を確かめてから保存してください' : '入力欄が見つかりませんでした');
+    log('recipe_fill', r.id, n);
+  }
+  // おすすめカード（ホームなどで、状況に合わせて1枚だけ出す）
+  const sgKey = () => 'teGuide.sg:' + location.host;
+  function sgUpdate(page) {
+    if (!ui) return;
+    if (pg || tour || !ui.panel.hidden || !ui.pv.hidden) { ui.sg.hidden = true; return; }
+    const st = store.get(sgKey(), ls) || {};
+    const it = page.suggests.find((x) => !(st[x.id] > Date.now()) && (!x.recipe || rcList().some((r) => r.id === x.recipe)));
+    if (!it) { ui.sg.hidden = true; return; }
+    if (!ui.sg.hidden && ui.sg.dataset.id === it.id) return;
+    const later = (days) => { const s2 = store.get(sgKey(), ls) || {}; s2[it.id] = Date.now() + days * 864e5; store.set(sgKey(), s2, ls); ui.sg.hidden = true; log('suggest_close', it.id, days); };
+    ui.sg.dataset.id = it.id;
+    ui.sg.textContent = '';
+    ui.sg.append(closeBtn(() => later(7), 'あとで'), h('b', {}, it.title), it.body ? h('p', {}, it.body) : null,
+      h('div', { class: 'btns' },
+        it.recipe ? btn('やり方を見る', 'pri', () => { ui.sg.hidden = true; later(30); openRecipe(it.recipe); log('suggest_open', it.id); }) : null,
+        btn('あとで', 'lite', () => later(7))));
+    ui.sg.hidden = false;
+    log('suggest_show', it.id);
   }
 
   // ---------------------------------------------------------------- ヒント（項目の横の ! マーク）
@@ -1041,6 +1229,7 @@
       pgEnd(false, 'hidden');
       ui.fab.hidden = true;
       ui.launch.hidden = true;
+      ui.sg.hidden = true;
       closePanel();
       if (!ui.pv.hidden) { ui.pv.hidden = true; ui.pv.textContent = ''; pvLayout(); pv = null; }
       return;
@@ -1048,13 +1237,18 @@
     const page = pageItems();
     clUpdate();
     const clActive = clOn();
-    ui.fab.hidden = !(page.helps.length || page.tours.length || page.fields.length || page.preview);
+    ui.fab.hidden = !(page.helps.length || page.tours.length || page.fields.length || page.preview || (defs.recipes && pageMatches(defs.recipes.pages)));
     if (clActive) {
       // 全部済んでもデモモードの間は、開店の申請の案内を開けるように残す
       ui.launch.hidden = false;
       ui.launch.classList.add('cl');
       ui.launch.lastChild.textContent = clRemain() > 0 ? '開店まであと' + clRemain() + 'ステップ' : '開店の申請へ';
       ui.launch.onclick = openChecklist;
+    } else if (defs.recipes && defs.recipes.launchPages && pageMatches(defs.recipes.launchPages)) {
+      ui.launch.hidden = false;
+      ui.launch.classList.remove('cl');
+      ui.launch.lastChild.textContent = '目的から選ぶ集客のやり方';
+      ui.launch.onclick = openRecipes;
     } else {
       ui.launch.hidden = !page.fields.length;
       ui.launch.classList.remove('cl');
@@ -1099,7 +1293,8 @@
       });
     }
     for (const [id, b] of badges) { if (!bseen.has(id)) { b.mk.remove(); badges.delete(id); } }
-    if (!page.preview && !ui.pv.hidden) closePreview();
+    if (!page.preview && !ui.pv.hidden && !(pv && pv.direct)) closePreview();
+    sgUpdate(page);
     scheduleLayout();
   }
   function onRoute() {
@@ -1110,6 +1305,7 @@
     clearTimeout(missTimer);
     missTimer = setTimeout(checkMissing, 3500);
     resumeTour();
+    rcResume();
     // 保存して画面が読み直されたら、小窓も開き直す（保存した内容が見える）
     if (store.get(KEYS.pv, ss) && defs && defs.enabled && !cfg.hidden && !(defs.exclude && pageMatches(defs.exclude))) openPreview(false);
     // 画面が落ち着いてから始める（項目が後から描かれる画面もあるため）
@@ -1540,6 +1736,8 @@
     findTarget,
     startPageGuide: () => startPageGuide(false),
     openChecklist: () => { if (defs && defs.checklist) openChecklist(); },
+    openRecipes: () => { if (defs && defs.recipes) openRecipes(); },
+    resetSuggest: () => store.del(sgKey(), ls),
     resetChecklist: () => store.del(clKey(), ls),
     resetSeen: () => store.del(KEYS.seen, ls),
     get running() { return started && !!defs; },
