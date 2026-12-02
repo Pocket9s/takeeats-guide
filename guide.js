@@ -16,7 +16,7 @@
   'use strict';
   if (window.TEGuide) return;
 
-  const VERSION = '0.4.0';
+  const VERSION = '0.5.0';
   const HOST_ID = 'te-guide-host';
   const RUN_ATTR = 'data-te-guide';
   const KEYS = { tour: 'teGuide.tour', cid: 'teGuide.cid', defs: 'teGuide.defs', fields: 'teGuide.fields', pv: 'teGuide.pv', seen: 'teGuide.seen' };
@@ -180,7 +180,23 @@
         return x.stores.split(/[,、\s]+/).includes(String(cfg.storeId));
       });
     // exclude … ガイドを一切出さない画面（ログイン画面など）
-    return { enabled: !(raw && raw.enabled === false), exclude: String((raw && raw.exclude) || ''), items };
+    const cl = raw && raw.checklist;
+    const checklist = cl && Array.isArray(cl.steps) && (live(norm(cl.status || '公開')) || (cfg.showTest && test(norm(cl.status))))
+      ? {
+        title: String(cl.title || '開店準備チェックリスト'),
+        pages: String(cl.pages || ''),
+        when: String(cl.when || ''),
+        offPages: String(cl.offPages || ''),
+        lead: String(cl.lead || ''),
+        steps: cl.steps.map((x) => ({
+          id: norm(x.id), title: String(x.title || ''), minutes: String(x.minutes || ''), benefit: String(x.benefit || ''),
+          link: safeUrl(x.link), page: String(x.page || ''), done: String(x.done || ''), tour: norm(x.tour), manual: !!x.manual,
+          check: String(x.check || ''), preview: safeUrl(x.preview),
+        })).filter((x) => x.id && x.title),
+        finish: cl.finish ? { title: String(cl.finish.title || ''), body: String(cl.finish.body || '') } : null,
+      }
+      : null;
+    return { enabled: !(raw && raw.enabled === false), exclude: String((raw && raw.exclude) || ''), items, checklist };
   }
 
   // ---------------------------------------------------------------- ログ
@@ -328,7 +344,20 @@
     return (v !== '') === wantFilled ? el : null;
   }
 
+  function byContains(spec) {
+    const i = spec.lastIndexOf('|');
+    if (i < 0) return null;
+    const sel = spec.slice(0, i).trim();
+    const want = norm(spec.slice(i + 1));
+    return Array.from(document.querySelectorAll(sel)).find((el) => isVisible(el) && norm(el.textContent).includes(want)) || null;
+  }
+  // 「A && B」… すべて見つかるとき true
+  function check(spec) {
+    return String(spec || '').split('&&').every((x) => !x.trim() || !!findTarget(x.trim()));
+  }
+
   function findOne(s) {
+    if (/^contains:/i.test(s)) return byContains(s.slice(9));
     if (/^textin:/i.test(s)) return byTextIn(s.slice(7));
     if (/^filled:/i.test(s)) return byValue(s.slice(7), true);
     if (/^empty:/i.test(s)) return byValue(s.slice(6), false);
@@ -454,9 +483,29 @@
 .r.pvsheet .fab{display:none}
 .launch{position:fixed;z-index:5;right:calc(max(16px,env(safe-area-inset-right)) + 62px);bottom:calc(max(16px,env(safe-area-inset-bottom)) + 6px);height:40px;padding:0 16px 0 12px;border-radius:20px;border:2px solid var(--brand);background:#fff;color:#b8400c;font-weight:700;font-size:13.5px;line-height:1;box-shadow:0 4px 14px rgba(0,0,0,.18);cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .launch:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
-.launch span{font-size:11px}
+.launch span:first-child{font-size:11px}
 .r.pvwide .launch{right:498px}
 .r.pvsheet .launch{display:none}
+.launch.cl{border-color:#1f8a5b;color:#17704a}
+.clp h2{margin-right:36px}
+.clbar{height:8px;border-radius:4px;background:#eee7df;overflow:hidden}
+.clbar i{display:block;height:100%;background:#1f8a5b;border-radius:4px}
+.clsum{font-size:12.5px;color:var(--muted);margin-top:-6px}
+.cll{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
+.cll li{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;gap:10px;align-items:flex-start}
+.cll li.done{background:#f2faf6;border-color:#cfe9dc}
+.cll .st{flex:none;width:22px;height:22px;border-radius:11px;border:2px solid #cfc7bd;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#fff;margin-top:1px}
+.cll li.done .st{background:#1f8a5b;border-color:#1f8a5b}
+.cll li.next{border-color:#f3c3a8;background:#fff8f2}
+.cll b{display:block;font-size:14px;line-height:1.4}
+.cll small{display:block;color:#5d564f;font-size:12.5px;line-height:1.5;margin-top:2px}
+.cll .min{display:inline-block;margin-left:6px;font-size:11px;font-weight:600;color:#8a8178;background:#f1ece6;border-radius:999px;padding:1px 7px;vertical-align:1px}
+.cll .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.cll .acts .btn{padding:6px 10px;min-height:30px;font-size:12px}
+.cll label.self{display:flex;align-items:center;gap:6px;font-size:12px;color:#5d564f;margin-top:6px;cursor:pointer}
+.clfin{border-radius:10px;padding:12px;background:#fff1e8;border:1px solid #f3c3a8}
+.clfin b{display:block;font-size:14.5px;margin-bottom:4px}
+.clfin p{margin:0;font-size:13px;white-space:pre-wrap;color:#4a433c}
 .dim{position:fixed;inset:0;z-index:3;background:rgba(20,16,12,.5)}
 .bub.intro{width:min(440px,calc(100vw - 24px));padding:20px 22px}
 .bub.intro b{font-size:17px}
@@ -486,7 +535,7 @@
       panel: h('div', { class: 'panel', role: 'dialog', 'aria-label': 'この画面のヘルプ', hidden: true }),
       pv: h('div', { class: 'pv', role: 'dialog', 'aria-label': 'お客様の画面', hidden: true }),
       dim: h('div', { class: 'dim', hidden: true }),
-      launch: h('button', { class: 'launch', type: 'button', hidden: true, onclick: () => startPageGuide(false) }, h('span', { 'aria-hidden': 'true' }, '▶'), 'このページでできること'),
+      launch: h('button', { class: 'launch', type: 'button', hidden: true }, h('span', { 'aria-hidden': 'true' }, '▶'), h('span', { class: 'lt' }, 'このページでできること')),
       toast: h('div', { class: 'toast', hidden: true }),
       hl: h('div', { class: 'hl', hidden: true }),
       pickbar: h('div', { class: 'pickbar', hidden: true }, 'ガイドを付けたい場所をクリック（Escで終了）'),
@@ -577,6 +626,7 @@
     const page = pageItems();
     const p = ui.panel;
     p.textContent = '';
+    p.classList.remove('clp');
     p.append(closeBtn(closePanel), h('h2', {}, 'この画面のヘルプ'));
     if (page.fields.length) {
       p.append(h('div', { class: 'sec' }, h('button', { class: 'tourbtn', type: 'button', onclick: () => startPageGuide(false) }, '▶ このページでできること（ガイドを流す）')));
@@ -615,7 +665,7 @@
     return defs.items.filter((x) => x.type === 'tour' && x.tour === name).sort((a, b) => a.step - b.step);
   }
   function pageItems() {
-    const on = defs.items.filter((x) => pageMatches(x.page) && (!x.when || findTarget(x.when)));
+    const on = defs.items.filter((x) => pageMatches(x.page) && (!x.when || check(x.when)));
     const names = [...new Set(defs.items.filter((x) => x.type === 'tour' && x.tour).map((x) => x.tour))];
     return {
       helps: on.filter((x) => x.type === 'help'),
@@ -805,11 +855,11 @@
       scheduleLayout();
     }
   }
-  function openPreview(user) {
-    const it = pageItems().preview;
+  function openPreview(user, direct) {
+    const it = direct || pageItems().preview;
     if (!it || !defs) return;
     ensureUI();
-    const url = previewUrl(it);
+    const url = direct ? direct.url : previewUrl(it);
     if (pv && pv.url === url && !ui.pv.hidden) return;
     pv = { ...(pv || {}), url, title: it.title };
     store.set(KEYS.pv, 1, ss);
@@ -836,6 +886,98 @@
     ui.pv.textContent = '';
     pvLayout();
     pv = null;
+  }
+
+  // ---------------------------------------------------------------- 開店準備チェックリスト
+  // デモモード中のブランドに、開店までの残りの段階を見せる。済んだかどうかは、その画面を開いたときに読み取って覚えておく
+  const clKey = () => 'teGuide.check:' + location.host;
+  const clState = () => store.get(clKey(), ls) || { done: {}, active: false };
+  const clSave = (st) => store.set(clKey(), st, ls);
+  function clOn() {
+    const cl = defs && defs.checklist;
+    return !!(cl && cl.steps.length && pageMatches(cl.pages) && clState().active);
+  }
+  function clRemain() {
+    const cl = defs.checklist;
+    const st = clState();
+    return cl.steps.filter((x) => !st.done[x.id]).length;
+  }
+  // 画面を開くたびに：デモモードかどうか、どの段階が済んだかを読み取る
+  function clUpdate() {
+    const cl = defs && defs.checklist;
+    if (!cl || !pageMatches(cl.pages)) return;
+    const st = clState();
+    let changed = false;
+    if (cl.when && check(cl.when)) { if (!st.active) { st.active = true; changed = true; } }
+    else if (cl.offPages && pageMatches(cl.offPages) && st.active) { st.active = false; changed = true; } // デモモードが解けた
+    if (st.active) {
+      for (const x of cl.steps) {
+        if (x.manual || st.done[x.id] || !x.page || !x.done || !pageMatches(x.page) || !check(x.done)) continue;
+        st.done[x.id] = Date.now();
+        changed = true;
+        log('checklist_done', x.id, 'auto');
+        toast('「' + x.title + '」が済みました！ 開店まであと' + cl.steps.filter((y) => !st.done[y.id]).length + 'ステップ');
+      }
+    }
+    if (changed) clSave(st);
+  }
+  function clGo(x) {
+    closePanel();
+    log('checklist_go', x.id);
+    if (x.tour) {
+      const steps = tourSteps(x.tour);
+      if (steps.length) tourState({ name: x.tour, i: 0, at: Date.now() });
+    }
+    if (x.link && x.link !== location.pathname) location.href = x.link;
+    else if (x.tour) showStep();
+  }
+  function clSet(x, on) {
+    const st = clState();
+    if (on) st.done[x.id] = Date.now(); else delete st.done[x.id];
+    clSave(st);
+    log('checklist_done', x.id, on ? 'self' : 'undo');
+    renderChecklist();
+    refresh();
+  }
+  function renderChecklist() {
+    const cl = defs.checklist;
+    const st = clState();
+    const total = cl.steps.length;
+    const done = cl.steps.filter((x) => st.done[x.id]).length;
+    const next = cl.steps.find((x) => !st.done[x.id]);
+    const p = ui.panel;
+    p.textContent = '';
+    p.classList.add('clp');
+    p.append(closeBtn(closePanel), h('h2', {}, cl.title));
+    if (cl.lead) p.append(h('p', { class: 'clsum' }, cl.lead));
+    p.append(h('div', { class: 'clbar', role: 'progressbar', 'aria-valuenow': done, 'aria-valuemax': total }, h('i', { style: 'width:' + Math.round((done / total) * 100) + '%' })),
+      h('p', { class: 'clsum' }, done + ' / ' + total + ' 完了' + (next ? '　開店まであと' + (total - done) + 'ステップ' : '')));
+    p.append(h('ol', { class: 'cll' }, cl.steps.map((x, i) => {
+      const ok = !!st.done[x.id];
+      const acts = h('div', { class: 'acts' });
+      if (!ok && (x.link || x.tour)) acts.append(btn(x.link && x.link !== location.pathname ? 'この設定へ' : '案内を始める', x === next ? 'pri' : 'lite', () => clGo(x)));
+      if (x.preview) acts.append(btn('お客様の画面で確かめる', 'lite', () => { closePanel(); openPreview(true, { id: x.id, url: x.preview, title: x.title, body: x.check || '' }); }));
+      const self = x.manual ? h('label', { class: 'self' }, h('input', { type: 'checkbox', checked: ok, onchange: (e) => clSet(x, e.target.checked) }), '済んだ（自分で確かめた）') : null;
+      return h('li', { class: ok ? 'done' : x === next ? 'next' : '' },
+        h('span', { class: 'st', 'aria-hidden': 'true' }, ok ? '✓' : ''),
+        h('div', {},
+          h('b', {}, (i + 1) + '. ' + x.title, x.minutes ? h('span', { class: 'min' }, x.minutes) : null),
+          x.benefit ? h('small', {}, x.benefit) : null,
+          x.manual && x.check && !ok ? h('small', {}, x.check) : null,
+          acts.childNodes.length ? acts : null,
+          self));
+    })));
+    if (!next && cl.finish) p.append(h('div', { class: 'clfin' }, h('b', {}, cl.finish.title), h('p', {}, cl.finish.body)));
+    const page = pageItems();
+    const foot = h('div', { class: 'foot btns' }, btn('お店の注文ページを見る', 'lite', () => { closePanel(); openPreview(true, { id: 'cl', url: '/', title: 'あなたのお店の注文ページ', body: 'お客様にはこう見えます。設定を進めるほど、ここが整っていきます。小窓の中では注文できません。' }); }));
+    if (page.fields.length) foot.append(btn('このページでできること', 'lite', () => startPageGuide(false)));
+    p.append(foot);
+  }
+  function openChecklist() {
+    ensureUI();
+    renderChecklist();
+    ui.panel.hidden = false;
+    log('checklist_open', '', clRemain());
   }
 
   // ---------------------------------------------------------------- ヒント（項目の横の ! マーク）
@@ -904,9 +1046,21 @@
       return;
     }
     const page = pageItems();
+    clUpdate();
+    const clActive = clOn();
     ui.fab.hidden = !(page.helps.length || page.tours.length || page.fields.length || page.preview);
-    ui.launch.hidden = !page.fields.length;
-    if (ui.fab.hidden) closePanel();
+    if (clActive && clRemain() > 0) {
+      ui.launch.hidden = false;
+      ui.launch.classList.add('cl');
+      ui.launch.lastChild.textContent = '開店まであと' + clRemain() + 'ステップ';
+      ui.launch.onclick = openChecklist;
+    } else {
+      ui.launch.hidden = !page.fields.length;
+      ui.launch.classList.remove('cl');
+      ui.launch.lastChild.textContent = 'このページでできること';
+      ui.launch.onclick = () => startPageGuide(false);
+    }
+    if (ui.fab.hidden && !clActive) closePanel();
     const seen = new Set();
     for (const it of page.tips) {
       const el = findTarget(it.target);
@@ -1384,6 +1538,8 @@
     setHidden,
     findTarget,
     startPageGuide: () => startPageGuide(false),
+    openChecklist: () => { if (defs && defs.checklist) openChecklist(); },
+    resetChecklist: () => store.del(clKey(), ls),
     resetSeen: () => store.del(KEYS.seen, ls),
     get running() { return started && !!defs; },
   };
