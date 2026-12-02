@@ -1152,7 +1152,8 @@
   const sgKey = () => 'teGuide.sg:' + location.host;
   function sgUpdate(page) {
     if (!ui) return;
-    if (pg || tour || !ui.panel.hidden || !ui.pv.hidden) { ui.sg.hidden = true; return; }
+    // 開店前（チェックリストを出している間）は、集客の提案はまだ出さない
+    if (pg || tour || !ui.panel.hidden || !ui.pv.hidden || clOn()) { ui.sg.hidden = true; return; }
     const st = store.get(sgKey(), ls) || {};
     const it = page.suggests.find((x) => !(st[x.id] > Date.now()) && (!x.recipe || rcList().some((r) => r.id === x.recipe)));
     if (!it) { ui.sg.hidden = true; return; }
