@@ -16,7 +16,7 @@
   'use strict';
   if (window.TEGuide) return;
 
-  const VERSION = '0.3.1';
+  const VERSION = '0.4.0';
   const HOST_ID = 'te-guide-host';
   const RUN_ATTR = 'data-te-guide';
   const KEYS = { tour: 'teGuide.tour', cid: 'teGuide.cid', defs: 'teGuide.defs', fields: 'teGuide.fields', pv: 'teGuide.pv', seen: 'teGuide.seen' };
@@ -171,6 +171,7 @@
         placement: norm(x.placement).toLowerCase() === 'left' || norm(x.placement) === '左' ? 'left'
           : norm(x.placement).toLowerCase() === 'top' || norm(x.placement) === '上' ? 'top' : '',
         stores: norm(x.stores),
+        when: String(x.when || '').trim(), // 出す条件（この対象が見つかるときだけ出す）。例：filled:input[name="limitedItemStock"]
       }))
       .filter((x) => x.id && x.type && (live(x.status) || (cfg.showTest && test(x.status))))
       .filter((x) => {
@@ -305,7 +306,32 @@
     return null;
   }
 
+  // 長い文章の中の言葉で探す（いちばん小さい要素を返す）。例：textin:注文サイトはデモモードです
+  function byTextIn(t) {
+    const want = norm(t);
+    if (!want) return null;
+    let best = null;
+    let bestLen = Infinity;
+    for (const el of document.querySelectorAll('[role="alert"],div,p,section,li,td,span')) {
+      const tx = el.textContent;
+      if (!tx || tx.length >= bestLen || !norm(tx).includes(want) || !isVisible(el)) continue;
+      best = el;
+      bestLen = tx.length;
+    }
+    return best;
+  }
+  // 入力欄に値が入っているか（filled:）／空か（empty:）。条件に合えばその入力欄を返す
+  function byValue(spec, wantFilled) {
+    const el = findTarget(spec);
+    if (!el) return null;
+    const v = 'value' in el ? String(el.value).trim() : '';
+    return (v !== '') === wantFilled ? el : null;
+  }
+
   function findOne(s) {
+    if (/^textin:/i.test(s)) return byTextIn(s.slice(7));
+    if (/^filled:/i.test(s)) return byValue(s.slice(7), true);
+    if (/^empty:/i.test(s)) return byValue(s.slice(6), false);
     if (/^text:/i.test(s)) return byText(s.slice(5));
     if (/^label:/i.test(s)) return byLabel(s.slice(6), 'control');
     if (/^row:/i.test(s)) return byLabel(s.slice(4), 'row');
@@ -589,7 +615,7 @@
     return defs.items.filter((x) => x.type === 'tour' && x.tour === name).sort((a, b) => a.step - b.step);
   }
   function pageItems() {
-    const on = defs.items.filter((x) => pageMatches(x.page));
+    const on = defs.items.filter((x) => pageMatches(x.page) && (!x.when || findTarget(x.when)));
     const names = [...new Set(defs.items.filter((x) => x.type === 'tour' && x.tour).map((x) => x.tour))];
     return {
       helps: on.filter((x) => x.type === 'help'),
@@ -976,6 +1002,8 @@
     addEventListener('resize', () => { pvLayout(); scheduleLayout(); }, { passive: true });
     document.addEventListener('pointerdown', onOutside, true);
     document.addEventListener('keydown', onKey, true);
+    // 入力欄の値で出し分けるヒント（when: filled:/empty:）のため、入力のたびに見直す
+    document.addEventListener('input', (e) => { if (!isOursEl(e.target)) scheduleRefresh(); }, true);
     addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
   }
