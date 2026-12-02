@@ -558,7 +558,7 @@
 .rccp pre{margin:4px 0 6px;white-space:pre-wrap;font:inherit;font-size:13px}
 .rcpl{margin:0;padding:0;list-style:none;font-size:13px;display:flex;flex-direction:column;gap:4px}
 .rcpl b{font-weight:700}
-.sg{position:fixed;z-index:5;left:max(12px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom));width:min(340px,calc(100vw - 24px));background:#fff;border-radius:14px;box-shadow:0 10px 32px rgba(0,0,0,.22);padding:14px 16px;border-left:4px solid var(--brand)}
+.sg{position:fixed;z-index:5;left:max(12px,env(safe-area-inset-left));bottom:calc(max(16px,env(safe-area-inset-bottom)) + 60px);width:min(340px,calc(100vw - 24px));background:#fff;border-radius:14px;box-shadow:0 10px 32px rgba(0,0,0,.22);padding:14px 16px;border-left:4px solid var(--brand)}
 .sg b{display:block;font-size:14.5px;margin-right:24px;line-height:1.45}
 .sg p{margin:6px 0 10px;font-size:13px;color:#4a433c;white-space:pre-wrap}
 .r.pvsheet .sg{display:none}
